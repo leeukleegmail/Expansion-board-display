@@ -1,55 +1,32 @@
 import time
-from machine import I2C, Pin
+from machine import I2C, Pin, RTC
 from lib.ssd1306 import SSD1306_I2C
+from button_utils import button_press_event, init_buttons
+from constants import *
+from time_utils import amsterdam_time_now
 
-I2C_BUS = 0
-I2C_SCL = 6
-I2C_SDA = 5
-I2C_FREQ = 100000
-OLED_ADDR = 0x3C
-OLED_WIDTH = 128
-OLED_HEIGHT = 64
-FRAME_DELAY_S = 0.04
-BPM = 53
-WAVE_BASELINE_Y = 46
 
-HEART_SMALL = (
-    "0000110011000",
-    "0001111111100",
-    "0011111111110",
-    "0111111111111",
-    "0111111111111",
-    "0011111111110",
-    "0001111111100",
-    "0000111111000",
-    "0000011110000",
-    "0000001100000",
-    "0000000100000",
-)
-
-HEART_LARGE = (
-    "0001100001100",
-    "0011110011110",
-    "0111111111111",
-    "1111111111111",
-    "1111111111111",
-    "0111111111111",
-    "0011111111110",
-    "0001111111100",
-    "0000111111000",
-    "0000011110000",
-    "0000001100000",
-)
-
-# Synthetic ECG waveform offsets, one full heartbeat cycle.
-ECG_TEMPLATE = (0, 0, 1, 0, 0, -1, -2, -1, 0, 1, 0, -3, 8, -18, 10, -4, 0, 1, 2, 1, 0, 0, 0, -1, 0, 0)
+def log(*args):
+    if VERBOSE_LOGGING:
+        print(*args)
 
 
 def init_display():
     i2c = I2C(I2C_BUS, scl=Pin(I2C_SCL), sda=Pin(I2C_SDA), freq=I2C_FREQ)
     display = SSD1306_I2C(OLED_WIDTH, OLED_HEIGHT, i2c, addr=OLED_ADDR)
-    print("OLED initialized at", hex(OLED_ADDR))
+    log("OLED initialized at", hex(OLED_ADDR))
     return display
+
+
+def set_rtc_from_constants():
+    if not SET_RTC_AT_STARTUP:
+        return
+
+    year, month, day, hour, minute, second = RTC_START_DATETIME
+    # MicroPython localtime weekday is Monday=0..Sunday=6.
+    weekday = time.localtime(time.mktime((year, month, day, hour, minute, second, 0, 0)))[6]
+    RTC().datetime((year, month, day, weekday, hour, minute, second, 0))
+    log("RTC set from constants:", RTC_START_DATETIME)
 
 
 def show_boot_screen(display):
@@ -67,17 +44,39 @@ def draw_bitmap(display, x, y, bitmap):
                 display.pixel(x + col, y + row, 1)
 
 
-def run_heart_monitor(display):
+def show_current_time(display, duration_s=TIME_SCREEN_DURATION_S):
+    end_time = time.ticks_add(time.ticks_ms(), int(duration_s * 1000))
+
+    while time.ticks_diff(end_time, time.ticks_ms()) > 0:
+        now = amsterdam_time_now(
+            TIME_SOURCE_MODE,
+            TIME_SOURCE_UTC_OFFSET_HOURS,
+            AMSTERDAM_STD_OFFSET_HOURS,
+            DISPLAY_TIME_CORRECTION_MINUTES,
+        )
+        hh_mm_ss = "{:02d}:{:02d}:{:02d}".format(now[3], now[4], now[5])
+
+        display.fill(0)
+        display.text("Amsterdam time", 2, 14)
+        display.text(hh_mm_ss, 20, 34)
+        display.show()
+        time.sleep(0.2)
+
+
+def run_heart_monitor(display, buttons):
     points = [WAVE_BASELINE_Y] * OLED_WIDTH
     frame = 0
+    next_allowed_press_ms = 0
 
     while True:
+        now_ms = time.ticks_ms()
+        if button_press_event(buttons, log=log) and time.ticks_diff(now_ms, next_allowed_press_ms) >= 0:
+            show_current_time(display)
+            next_allowed_press_ms = time.ticks_add(time.ticks_ms(), BUTTON_DEBOUNCE_MS)
+
         phase = frame % len(ECG_TEMPLATE)
         sample = WAVE_BASELINE_Y + ECG_TEMPLATE[phase]
-        if sample < 16:
-            sample = 16
-        elif sample > OLED_HEIGHT - 1:
-            sample = OLED_HEIGHT - 1
+        sample = min(max(sample, 16), OLED_HEIGHT - 1)
 
         points.pop(0)
         points.append(sample)
@@ -103,9 +102,12 @@ def run_heart_monitor(display):
 
 
 def main():
+    set_rtc_from_constants()
     display = init_display()
+    buttons = init_buttons(BUTTON_PINS, log=log)
     show_boot_screen(display)
-    run_heart_monitor(display)
+    run_heart_monitor(display, buttons)
 
 
-main()
+if __name__ == "__main__":
+    main()

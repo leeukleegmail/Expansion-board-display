@@ -85,8 +85,22 @@ Add your captured media files to `docs/media/` and keep these names for automati
 | D4 (GPIO 5)   | SDA              |
 
 ## Notes
-- Fixed I2C config in `main.py`: `I2C_BUS = 0`, `I2C_SCL = 6`, `I2C_SDA = 5`, `I2C_FREQ = 100000`, `OLED_ADDR = 0x3C`
-- Tuning options in `main.py`: `BPM`, `FRAME_DELAY_S`, `WAVE_BASELINE_Y`
+- Configuration values are centralized in `constants.py` (I2C, button, display timing, and timezone settings)
+- Helper modules split logic by concern: `button_utils.py` (button init/edge detection) and `time_utils.py` (Amsterdam timezone conversion)
+- Fixed I2C config in `constants.py`: `I2C_BUS = 0`, `I2C_SCL = 6`, `I2C_SDA = 5`, `I2C_FREQ = 100000`, `OLED_ADDR = 0x3C`
+- Button input is configured in `constants.py` for expansion-board key on `GPIO2` via `BUTTON_PINS = (2,)`
+- Time display is converted to Europe/Amsterdam with automatic EU DST transitions (CET/CEST)
+- Time behavior is set in `constants.py` via `TIME_SOURCE_MODE`:
+	- `"amsterdam"`: RTC already in Amsterdam local time
+	- `"utc"`: RTC is UTC (app converts to Amsterdam + DST)
+	- `"fixed_offset"`: RTC is local at `TIME_SOURCE_UTC_OFFSET_HOURS`
+- Default is `TIME_SOURCE_MODE = "fixed_offset"` with `TIME_SOURCE_UTC_OFFSET_HOURS = 1`
+- Use `DISPLAY_TIME_CORRECTION_MINUTES` for final minute-level correction if needed
+- If RTC is wrong, use `SET_RTC_AT_STARTUP = True` and update `RTC_START_DATETIME` in `constants.py`, run once, then set it back to `False`
+- Set `VERBOSE_LOGGING = True` in `constants.py` to print hardware/debug logs over serial
+- Press detection is edge-from-idle (polarity-agnostic), so it works for both active-low and active-high wiring
+- If the button still does not trigger, update `BUTTON_PINS` to include the exact GPIO used by your board button
+- Tuning options in `constants.py`: `BPM`, `FRAME_DELAY_S`, `WAVE_BASELINE_Y`
 - Monitor speed: 115200 baud
 - MicroPython filesystem: ~1 MB available on XIAO ESP32-S3
 - Press Ctrl+C to stop execution via `mpremote`
